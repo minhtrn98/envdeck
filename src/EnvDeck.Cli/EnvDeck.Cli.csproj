@@ -6,6 +6,10 @@
     <RootNamespace>EnvDeck.Cli</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- Published as one native exe: no .NET runtime needed, and it starts in milliseconds, which matters for
+         a command run from shells and scripts. Needs the MSVC linker ("Desktop development with C++"). -->
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
   </PropertyGroup>
 
   <ItemGroup>
