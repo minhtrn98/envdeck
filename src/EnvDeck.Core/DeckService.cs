@@ -32,6 +32,9 @@ public sealed record ActiveProfileStatus(AppliedProfile Entry, int? CurrentVersi
     public bool Outdated => CurrentVersion is { } v && v != Entry.Version;
 }
 
+/// <summary>A variable of a profile that is on whose value was changed outside EnvDeck (<see cref="Expected"/> is what the profile wrote; for list variables, its added entries).</summary>
+public sealed record DriftEntry(string Profile, EnvScope Scope, string Name, string? Expected, string? Current, bool IsList);
+
 /// <summary>A variable that two profiles which are on both set; <see cref="NewValue"/> wins while the new one is on.</summary>
 public sealed record ProfileConflict(EnvScope Scope, string Name, string OtherProfile, string? OtherValue, string? NewValue);
 
@@ -425,21 +428,76 @@ public sealed class DeckService
         var result = new List<ActiveProfileStatus>();
         for (var i = 0; i < state.Applied.Count; i++)
         {
-            var entry = state.Applied[i];
-            var later = state.Applied.Skip(i + 1).SelectMany(a => a.Changes).ToList();
-            var drift = new List<string>();
-            foreach (var c in entry.Changes)
-            {
-                if (later.Any(l => l.Scope == c.Scope && Same(l.Name, c.Name))) continue;
-                var current = Env.Get(c.Scope, c.Name);
-                var ok = c.AddedEntries is { Count: > 0 } added
-                    ? current is not null && added.All(e => PathList.Contains(PathList.Split(current.Value), e))
-                    : c.After is null ? current is null : current?.Value == c.After;
-                if (!ok) drift.Add($"{c.Scope}\\{c.Name}");
-            }
-            result.Add(new ActiveProfileStatus(entry, Profiles.TryGet(entry.Profile)?.Version, drift));
+            var drift = DriftOf(state, i).Select(d => $"{d.Scope}\\{d.Name}").ToList();
+            result.Add(new ActiveProfileStatus(state.Applied[i], Profiles.TryGet(state.Applied[i].Profile)?.Version, drift));
         }
         return result;
+    }
+
+    /// <summary>
+    /// Variables of profiles that are on whose value is no longer what the profile wrote, with both values, e.g. after
+    /// someone edited them in the Windows dialog or an installer changed PATH. Variables that a profile turned on later
+    /// also sets are skipped: that one owns the value.
+    /// </summary>
+    public List<DriftEntry> FindDrift()
+    {
+        var state = State.Load();
+        return Enumerable.Range(0, state.Applied.Count).SelectMany(i => DriftOf(state, i)).ToList();
+    }
+
+    IEnumerable<DriftEntry> DriftOf(DeckState state, int index)
+    {
+        var entry = state.Applied[index];
+        var later = state.Applied.Skip(index + 1).SelectMany(a => a.Changes).ToList();
+        foreach (var c in entry.Changes)
+        {
+            if (later.Any(l => l.Scope == c.Scope && Same(l.Name, c.Name))) continue;
+            var current = Env.Get(c.Scope, c.Name);
+            if (c.AddedEntries is { Count: > 0 } added)
+            {
+                if (current is not null && added.All(e => PathList.Contains(PathList.Split(current.Value), e))) continue;
+                yield return new DriftEntry(entry.Profile, c.Scope, c.Name, PathList.Join(added), current?.Value, IsList: true);
+            }
+            else if (c.After is null ? current is not null : current?.Value != c.After)
+            {
+                yield return new DriftEntry(entry.Profile, c.Scope, c.Name, c.After, current?.Value, IsList: false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Makes the value that is in the environment now the one the profile is expected to have, so it no longer shows as
+    /// changed. The profile itself is not touched: turning it off or on again still follows its own rules.
+    /// </summary>
+    public void AcceptDrift(string profile, EnvScope scope, string name)
+    {
+        var state = State.Load();
+        var entry = state.Applied.FirstOrDefault(a => Same(a.Profile, profile))
+                    ?? throw new DeckException($"Profile '{profile}' is not on.");
+        var change = entry.Changes.FirstOrDefault(c => c.Scope == scope && Same(c.Name, name))
+                     ?? throw new DeckException($"'{profile}' does not manage {scope}\\{name}.");
+        var current = Env.Get(scope, name);
+
+        var kept = new List<string>();
+        if (change.AddedEntries is { Count: > 0 } added)
+        {
+            // Entries that are gone are no longer ours to remove when the profile is turned off.
+            var present = current is null ? new List<string>() : PathList.Split(current.Value);
+            kept = added.Where(e => PathList.Contains(present, e)).ToList();
+        }
+
+        if (kept.Count > 0)
+        {
+            change.AddedEntries = kept;
+        }
+        else
+        {
+            // Nothing of ours is left in the list (or it is a plain variable): follow the value as it is now.
+            change.AddedEntries = null;
+            change.After = current?.Value;
+            change.AfterKind = current?.Kind;
+        }
+        State.Save(state);
     }
 
     // ---------------------------------------------------------------- profiles

@@ -185,6 +185,66 @@ public class ApplyTests
     }
 
     [Fact]
+    public void FindDrift_reports_both_values_of_variables_changed_outside()
+    {
+        using var t = new TestDeck();
+        t.Set("Path", @"C:\Windows");
+        t.Save("p", Var("Path", @"C:\jdk\bin", VarOp.Prepend), Var("JAVA_HOME", @"C:\jdk"), Var("GONE", "x"));
+        t.Service.Apply("p");
+        Assert.Empty(t.Service.FindDrift());
+
+        t.Set("JAVA_HOME", @"D:\custom");
+        t.Env.Delete(EnvScope.User, "GONE");
+        t.Set("Path", @"C:\Windows"); // an installer rewrote PATH without our entry
+
+        var drift = t.Service.FindDrift().OrderBy(d => d.Name).ToList();
+
+        Assert.Equal(["GONE", "JAVA_HOME", "Path"], drift.Select(d => d.Name));
+        Assert.All(drift, d => Assert.Equal("p", d.Profile));
+        Assert.Equal(("x", (string?)null, false), (drift[0].Expected, drift[0].Current, drift[0].IsList));
+        Assert.Equal((@"C:\jdk", @"D:\custom"), (drift[1].Expected, drift[1].Current));
+        Assert.Equal((@"C:\jdk\bin", @"C:\Windows", true), (drift[2].Expected, drift[2].Current, drift[2].IsList));
+    }
+
+    [Fact]
+    public void A_variable_that_a_later_profile_sets_is_not_drift_of_the_earlier_one()
+    {
+        using var t = new TestDeck();
+        t.Save("a", Var("FOO", "A"));
+        t.Save("b", Var("FOO", "B"));
+        t.Service.Apply("a");
+        t.Service.Apply("b");
+
+        Assert.Empty(t.Service.FindDrift());
+
+        t.Set("FOO", "C");
+
+        Assert.Equal("b", Assert.Single(t.Service.FindDrift()).Profile);
+    }
+
+    [Fact]
+    public void Accepting_drift_makes_the_current_value_the_expected_one()
+    {
+        using var t = new TestDeck();
+        t.Set("Path", @"C:\Windows");
+        t.Save("p", Var("Path", @"C:\jdk\bin", VarOp.Prepend), Var("JAVA_HOME", @"C:\jdk"));
+        t.Service.Apply("p");
+        t.Set("JAVA_HOME", @"D:\custom");
+        t.Set("Path", @"C:\Windows");
+
+        foreach (var d in t.Service.FindDrift()) t.Service.AcceptDrift(d.Profile, d.Scope, d.Name);
+
+        Assert.Empty(t.Service.FindDrift());
+        Assert.Empty(t.Service.Status().Single().Drift);
+        // Nothing was written: the environment is exactly what the user left.
+        Assert.Equal(@"D:\custom", t.Get("JAVA_HOME"));
+        Assert.Equal(@"C:\Windows", t.Get("Path"));
+        t.Service.Unapply("p");
+        Assert.Null(t.Get("JAVA_HOME"));
+        Assert.Equal(@"C:\Windows", t.Get("Path"));
+    }
+
+    [Fact]
     public void Machine_scope_without_admin_rights_fails_before_writing_anything()
     {
         using var t = new TestDeck();
