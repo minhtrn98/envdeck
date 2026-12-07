@@ -11,7 +11,7 @@ namespace EnvDeck.App.ViewModels;
 
 public static class Tabs
 {
-    public const int Profiles = 0, Environment = 1, Backups = 2, Compare = 3, Search = 4, Settings = 5;
+    public const int Profiles = 0, Environment = 1, Drift = 2, Backups = 3, Compare = 4, Search = 5, Settings = 6;
 }
 
 /// <summary>Values for the combo boxes in the variable grid.</summary>
@@ -41,6 +41,7 @@ public partial class MainViewModel : ObservableObject
         Status = L.T("Ready");
         Profiles = new ProfilesViewModel(this);
         CurrentEnv = new EnvironmentViewModel(this);
+        Drift = new DriftViewModel(this);
         Backups = new BackupsViewModel(this);
         Compare = new CompareViewModel(this);
         Search = new SearchViewModel(this);
@@ -56,6 +57,8 @@ public partial class MainViewModel : ObservableObject
     public ProfilesViewModel Profiles { get; }
 
     public EnvironmentViewModel CurrentEnv { get; }
+
+    public DriftViewModel Drift { get; }
 
     public BackupsViewModel Backups { get; }
 
@@ -92,6 +95,7 @@ public partial class MainViewModel : ObservableObject
         Status = L.T("Ready");
         Profiles.Reload();
         Profiles.Editor?.Revalidate();
+        Drift.Refresh();
         CurrentEnv.RefreshTexts();
         Backups.Refresh();
         Compare.RefreshTexts();
@@ -112,9 +116,26 @@ public partial class MainViewModel : ObservableObject
     {
         Profiles.Reload();
         CurrentEnv.RefreshIfClean();
+        Drift.Refresh();
         Backups.Refresh();
         Compare.RefreshSources();
         Settings.Load();
+    }
+
+    /// <summary>
+    /// When the app opens: says so when a variable of a profile that is on was changed outside EnvDeck (only names are
+    /// listed; the Drift tab has the values, masked where they are secret) and offers to open that tab.
+    /// </summary>
+    public void WarnAboutDrift()
+    {
+        Drift.Refresh();
+        if (Drift.Items.Count == 0) return;
+        var lines = Drift.Items.Take(8).Select(r => $"{r.Variable}  ({r.Profile})").ToList();
+        if (Drift.Items.Count > 8) lines.Add(L.T("AndMore", Drift.Items.Count - 8));
+        Status = L.T("DriftSummary", Drift.Items.Count);
+        if (Dialogs.Confirm(L.T("DriftHeading", Drift.Items.Count), L.T("DriftBody", string.Join("\n", lines)),
+                L.T("DriftReview"), L.T("Later")))
+            SelectedTab = Tabs.Drift;
     }
 
     /// <summary>Called when the window gets focus: picks up CLI changes and JSON edited in another editor.</summary>
