@@ -25,10 +25,16 @@ if (-not $Prebuilt) { Remove-Item $out -Recurse -Force -ErrorAction SilentlyCont
 New-Item -ItemType Directory -Force $dist | Out-Null
 
 if (-not $Prebuilt) {
-    # Framework-dependent: the install is ~1 MB and winget pulls in the .NET Desktop Runtime as a dependency.
-    $publish = @('-c', $Configuration, '-r', $Runtime, '--self-contained', 'false', "-p:Version=$Version", '-o', $out, '--nologo')
-    foreach ($project in 'src/EnvDeck.App/EnvDeck.App.csproj', 'src/EnvDeck.Cli/EnvDeck.Cli.csproj') {
-        dotnet publish (Join-Path $root $project) @publish
+    $publish = @('-c', $Configuration, '-r', $Runtime, "-p:Version=$Version", '-o', $out, '--nologo')
+    # App: framework-dependent (WPF cannot be compiled ahead of time), so the install stays small and winget
+    # pulls in the .NET Desktop Runtime as a dependency.
+    # CLI: NativeAOT (PublishAot in its project), a single envdeck.exe that needs no runtime.
+    $projects = [ordered]@{
+        'src/EnvDeck.App/EnvDeck.App.csproj' = @('--self-contained', 'false')
+        'src/EnvDeck.Cli/EnvDeck.Cli.csproj' = @()
+    }
+    foreach ($project in $projects.Keys) {
+        dotnet publish (Join-Path $root $project) @publish @($projects[$project])
         if ($LASTEXITCODE) { throw "dotnet publish $project failed" }
     }
     Get-ChildItem $out -Filter *.pdb | Remove-Item
