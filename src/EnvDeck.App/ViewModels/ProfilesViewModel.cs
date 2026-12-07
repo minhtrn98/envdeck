@@ -137,6 +137,7 @@ public partial class ProfilesViewModel : ObservableObject
     {
         var active = ActiveNames();
         foreach (var item in Items) item.SyncActive(active.Contains(item.Name));
+        _main.Drift.Refresh(); // turning profiles on/off, applying or focusing the window can change what drifted
         UpdateApplyState();
         SchedulePreview(); // turning profiles on/off changes what this one would change
     }

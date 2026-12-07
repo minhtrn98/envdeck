@@ -21,6 +21,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = _vm = new MainViewModel();
         Activated += (_, _) => _vm.OnActivated();
+        // After the window is up, so the warning dialog has an owner and the app is visible behind it.
+        Loaded += (_, _) => _vm.WarnAboutDrift();
         // Grouping replaces any header sort, so its arrow must go too.
         _vm.CurrentEnv.GroupingApplied += () => { foreach (var column in EnvGrid.Columns) column.SortDirection = null; };
         _vm.Profiles.VariableAdded += row => BeginEditName(VariablesGrid, row);
